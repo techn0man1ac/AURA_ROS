@@ -2,8 +2,6 @@
 
 *Written in the style of ASD-STE100 (Simplified Technical English). No STE checker was used.*
 
-![AURA ROS Screenschot.png](https://raw.githubusercontent.com/techn0man1ac/AURA_ROS/refs/heads/main/imgs/AURA_ROS_Screenschot.png)
-
 ## History
 
 This package continues the project [AURA](https://github.com/techn0man1ac/AURA). AURA means Autonomous Unsupervised Feature-Tracking for Real-Time Deep-Space Navigation.
@@ -24,6 +22,10 @@ The AURA core (version 0.3, file `leon3_project_v_0_3/Hello_AURA.c`) is now a se
 * a tool that checks if AURA landmarks can start the optical flow of Astrobee
 * tests.
 
+![The overlay of the node in rqt_image_view next to the Astrobee simulator in RViz](imgs/AURA_ROS_Screenschot.png)
+
+The picture shows the overlay of the node in `rqt_image_view` next to the Astrobee simulator in RViz. Most of the frame is black. The red frames and the green crosses are only on the bright structure at the right side.
+
 This is not a catkin package. It has no `package.xml` and no `CMakeLists.txt`. Start the node with `python3`, not with `rosrun`. You do not need to build the Astrobee workspace again.
 
 This package does not connect AURA to the Astrobee localization. The node only reads images. It publishes its own products: overlay, landmarks and statistics. The node does not change Astrobee.
@@ -34,7 +36,8 @@ Test status:
   * the core tests (equivalence with the original, ASan and UBSan)
   * the frame code (landmarks, entropy, overlay, statistics)
   * the node logic (with a stub of `rospy`).
-* Not done: a run in a real ROS Noetic with your simulator. Small corrections can be necessary at the first start.
+* Done by the author: a run of the node with the Astrobee simulator (see the picture above).
+* Not done: the evaluation of section 4 on frames from the simulator. The measured results in section 4 come from a synthetic test.
 
 ## 0. Requirements
 
@@ -94,12 +97,14 @@ rosrun rqt_image_view rqt_image_view /aura_node/overlay
 |---|---|
 | `~overlay` (bgr8) | Entropy heat map (16×16 blocks). Red frames show the top 10 % blocks. Green crosses show the landmarks. A white tick shows the edge direction (error up to 34°). |
 | `~landmarks` (Float32MultiArray, N×4) | Up to 100 strongest landmarks: x, y, score, angle |
-| `~stats` (String, JSON) | Frame size, times, percentage of landmarks in the top 10 % entropy blocks, bytes of L0 to L4 compared with the raw frame |
+| `~stats` (String, JSON) | Frame size, times and bytes of L0 to L4 compared with the raw frame. The fields `landmarks`, `landmark_hits` and `hit_pct` are for the whole bank (up to 1000 landmarks, as in flight). The fields `top_n`, `top_hits` and `top_hit_pct` are for the strongest landmarks (up to 100) that `~overlay` and `~landmarks` show. |
 | `$HOME/aura_ros_log.csv` | The same data for each frame (parameter `_csv:=path`) |
 
 The topics with `~` are in the node namespace. For example, `~overlay` is `/aura_node/overlay`.
 
-Parameters: `_top_n:=100 _block:=16 _gate:=2.5 _cloud_step:=-1 _cloud_arm:=-1 _cloud_threshold:=45`.
+Parameters: `_top_n:=100 _block:=16 _gate:=2.5 _cloud_step:=-1 _cloud_arm:=-1 _cloud_threshold:=45 _exact_top:=false`.
+
+The flight code can lose a strong landmark when many landmarks have the same score at the cut-off (section 6). `_exact_top:=true` prevents this. The default `false` is the flight behavior.
 
 The simulator frame has only 20×15 blocks of 16×16 px. For more blocks, use `_block:=8` (40×30 blocks). Values 16, 8 and 4 work.
 
@@ -134,6 +139,7 @@ The tool copies the pipeline of `localization/lk_optical_flow/src/lk_optical_flo
 
 For a useful comparison, use one of these options:
 
+* Add `--corner 15 --border 3` to the tool command. This divides the Astrobee values (60 and 10) by 4, for the size of 160×120. This is not the exact Astrobee pipeline.
 * Increase the camera resolution in `description/description/urdf/sensor_nav_cam.urdf.xacro`. The render cost increases a lot.
 * Use frames from the real camera (1280×960).
 
@@ -146,9 +152,17 @@ The test is synthetic. It uses frames of 1280×960 reduced to 640×480, the Astr
 | Shi-Tomasi (Astrobee) | 48.4 | 68 % | 2.55 ms |
 | AURA landmarks (8/8/45) | 38.1 | 79 % | 0.07 ms |
 | AURA, tuned (4/4/25) | 42.5 | 71 % | not measured |
-| Random points | 36.1 | not measured | not measured |
+| AURA seeds checked with the Shi-Tomasi test (`aura+tensor`) | 20.3 | 89 % | not measured |
+| Shi-Tomasi inside the 50 % highest-entropy blocks (`shi+entropy50`) | 46.8 | 76 % | not measured |
+| Random points | 36.1 | 36 % | not applicable |
 
 The AURA seeds are not less accurate than the Shi-Tomasi seeds. But AURA gives 12 % to 21 % fewer usable tracks for each frame. AURA is much cheaper on x86 (approximately 35 times faster).
+
+Observations from the table:
+
+* AURA gives 48 seeds for each frame. Shi-Tomasi gives 71 seeds and the random detector gives 100 seeds. Each AURA seed is more accurate than a random seed (79 % against 36 %). But there are fewer AURA seeds. Thus the yield of AURA (38.1) is only a little above the random yield (36.1).
+* The entropy mask does not help Shi-Tomasi: 46.8 tracks against 48.4.
+* The Shi-Tomasi test removes more than half of the AURA seeds (48.0 to 22.7 seeds). Many AURA landmarks can be on edges and not on corners. This is a hypothesis. The test does not prove it.
 
 The test has these limits:
 
@@ -173,7 +187,7 @@ You can replace the source of the seeds at this place. These rules are mandatory
 * `AddNewFeatures()` removes the duplicates of existing points automatically.
 * The input is the reduced `image_curr_` (after `cv::resize`). It is 8 bit and contiguous in memory.
 
-The sketch uses the C core through `extern "C"`. Add `core/aura_core.c` to `add_library`. Add `core/` to `include_directories`.
+The sketch uses the C core through `extern "C"`. Add `core/aura_core.c` to `add_library`. Add `core/` to `include_directories`. Compile `core/aura_core.c` with `-DAURA_CLOUD_MAX_GRID=256 -DAURA_MAX_ROI_GRID=256`. The default capacity is 128 cells for each axis. A frame of 640×480 with the automatic step of 5 px has 126×94 cells. This is close to the limit. With a step of 4 px, `aura_setup()` returns `AURA_ERR_TOO_LARGE`.
 
 ```cpp
 extern "C" {
@@ -188,8 +202,13 @@ if (aura_setup(&cfg, image_curr_.data, image_curr_.cols, image_curr_.rows) == AU
   // sort by score (highest first), then select up to 100 points
   // with a distance of at least max_gap_ between them
   ...
+} else {
+  // the frame does not fit the compiled capacity: use the old detector
+  cv::goodFeaturesToTrack(image_curr_, *new_corners, 100, 0.01, max_gap_, cv::Mat(), 3, false, 0.04);
 }
 ```
+
+The core keeps its state in global variables. It is not thread-safe. Use one instance for each process, or add a mutex.
 
 The types and functions come from `core/aura_core.h`. The author did not compile this code in Astrobee. First, use the evaluation in section 4 to prove that the change is useful.
 
@@ -199,6 +218,7 @@ A test harness confirmed these findings with your `image.bin`.
 
 * **L0 "Top-100".** The L0 list is the first 100 landmarks of the bank in raster order. It is not the 100 strongest landmarks. The lowest score in L0 is 46. The 100th best score is 137. L0 covers only y = 104 to 296 of 1020.
 * **L3 "UNION (A∪B)".** The L3 selection is equal to {entropy ≥ gate}. The final filter in `build_l3_priority_order` removes the blocks that the landmark dilation adds. The filter removes 114, 11 and 185 blocks at gate 2.5, 1.0 and 4.0. Thus the landmark dilation has no effect. The AURA README describes this filter. But the comment in `Hello_AURA.c` says that the mask "guarantees retention of physical landmarks". This is not true for landmarks in blocks below the gate.
+* **Landmark bank and equal scores.** The code finds the cut-off score and then takes the first landmarks in raster order with a score equal to or above the cut-off. When more landmarks than requested exist, a stronger landmark late in the raster order can be lost. The loss is small in the tests of the author. It is 0 landmarks for 12 of 13 combinations of test frames and settings (no overflow). It is 11 of 983 stronger landmarks for the cat frame at 1280×960 with a step of 5 px. A textured synthetic frame at 1280×960 loses 3 of 1000. A synthetic frame with many equal scores and a bank of 40 loses all 8 strongest landmarks. The core option `cloud_exact_top` (node parameter `_exact_top`) prevents the loss. The default is the flight behavior.
 * **Frames wider than approximately 1032 px.** The grid has a limit of 128 cells. The code calculates `grid_w` separately. This causes an index shift. At 1280×960, 340 of 1000 landmarks are wrong. The core in this package returns `AURA_ERR_TOO_LARGE` instead of a silent error. The `make` build has a capacity of 256 cells.
 * **The 4-bit tangent angle.** The code uses only 12 of the 16 codes. In two quadrants, the condition that splits the octant is wrong. The sectors 4, 7, 12 and 15 do not occur. The sectors 5, 6, 13 and 14 are twice as wide. The error is up to 34° and not 11°. The core copies this behavior on purpose (equivalence with the original). Thus the angle in `~landmarks` is coarse.
 * **Wire coordinates.** The coordinates have 10 bits (maximum 1023). Wider frames need a different format.
