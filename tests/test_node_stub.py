@@ -167,6 +167,9 @@ check("step padding handled (same result with and without padding)",
 
 lm = get("~landmarks").sent[-1]
 arr = np.array(lm.data, dtype=np.float32).reshape(-1, 4)
+check("stats carry both the bank numbers and the numbers of the shown landmarks",
+      st["top_n"] == min(100, st["landmarks"]) and 0 <= st["top_hits"] <= st["top_n"] and "top_hit_pct" in st,
+      f'bank {st["landmarks"]} lm / {st["hit_pct"]}%  shown {st["top_n"]} lm / {st["top_hit_pct"]}%')
 check("landmarks message: <=100 rows, layout matches data", 0 < len(arr) <= 100 and lm.layout.dim[0].size == len(arr))
 check("landmarks sorted strongest-first", bool(np.all(np.diff(arr[:, 2]) <= 0)))
 check("landmark coordinates inside the frame", bool(arr[:, 0].max() < 320 and arr[:, 1].max() < 240))
@@ -261,6 +264,18 @@ with open(os.path.join(tmp, "frames", frames[0]), "rb") as f:
     hdr = f.read(15)
     body = f.read()
 check("PGM header + payload size correct", hdr.startswith(b"P5\n320 240\n255\n") and len(body) == 320 * 240)
+
+# 6. '~' in path parameters and a CSV in a folder that does not exist yet
+home_tmp = tempfile.mkdtemp(prefix="aura_home_")
+os.environ["HOME"] = home_tmp
+PARAMS.update({"~csv": "~/logs/new/aura.csv", "~dump_dir": "~/frames_tilde", "~dump_max": 1, "~exact_top": True})
+n2 = node_mod.AuraNode()
+n2.on_image(make_msg(g))
+check("'~' in ~dump_dir is expanded (no folder named '~' is created)",
+      os.path.isdir(os.path.join(home_tmp, "frames_tilde")) and not os.path.exists(os.path.join(os.getcwd(), "~")))
+check("~csv: missing parent folders are created", os.path.isfile(os.path.join(home_tmp, "logs", "new", "aura.csv")))
+check("~exact_top reaches the core", n2.proc.exact_top is True)
+n2._csv_file.close()
 
 print()
 print("ALL CHECKS PASSED" if not fails else f"FAILED: {fails}")

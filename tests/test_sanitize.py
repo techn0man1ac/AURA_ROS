@@ -107,11 +107,66 @@ def atomic_setup():
     check("aura_setup: invalid config rejected", bad)
 
 
+def exact_top_selection():
+    """Ties at the cut-off score. Flight takes the first `requested` candidates in raster order among
+    those with score >= cut-off, so a strictly stronger landmark late in raster order can be lost.
+    exact_top=1 keeps every landmark above the cut-off. Without overflow both modes must be identical."""
+    img = np.full((400, 400), 128, np.uint8)
+    for y in range(48, 200, 24):                 # many equal weak features in the upper half
+        for x in range(40, 360, 24):
+            img[y - 8, x] = 200                  # score 72 at four lattice cells around each dot
+    for x in (104, 200):                         # two stronger features at the bottom (raster order: last)
+        img[352, x] = 255                        # score 127
+    c = AuraCore(os.path.join(ROOT, "build", "libaura_core.so"))
+    c.setup(img, 8, 8, 45, exact_top=False)
+    everything = c.landmarks(1000)
+    strong = everything[everything[:, 2] == everything[:, 2].max()]
+    n = 40
+    flight = c.landmarks(n)
+    c.setup(img, 8, 8, 45, exact_top=True)
+    exact = c.landmarks(n)
+    sset = lambda a: {(int(x), int(y)) for x, y, _, _ in a}
+    check("exact_top: test frame has more candidates than requested", len(everything) > n, f"{len(everything)} candidates")
+    check("flight mode loses stronger landmarks at the bottom (CONFIRMED review finding)",
+          not sset(strong) <= sset(flight), f"{len(strong)} strongest, {len(sset(strong) & sset(flight))} kept")
+    check("exact_top keeps every strongest landmark", sset(strong) <= sset(exact))
+    check("both modes return the requested number", len(flight) == n and len(exact) == n)
+    check("exact_top output stays in raster order",
+          bool(np.all(np.diff(exact[:, 1].astype(np.int64) * 4096 + exact[:, 0]) > 0)))
+    check("exact_top: no landmark below the cut-off score",
+          int(exact[:, 2].min()) == int(np.sort(everything[:, 2])[::-1][n - 1]))
+    c.setup(img, 8, 8, 45, exact_top=False)
+    a = c.landmarks(1000)
+    c.setup(img, 8, 8, 45, exact_top=True)
+    check("no overflow (all candidates requested): both modes identical", np.array_equal(a, c.landmarks(1000)))
+
+
+def argument_guards():
+    """Invalid arguments must not read or write outside the static buffers (review finding)."""
+    c = AuraCore(os.path.join(ROOT, "build", "libaura_core.so"))
+    lm = np.array([[10, 10, 100, 3]], dtype=np.uint16)
+    mask = np.ones((4, 4), np.uint8)
+    ent = np.full((4, 4), 50, np.uint8)
+    check("compare(block=0) returns (0, 0) instead of dividing by zero", c.compare(mask, 0, lm) == (0, 0))
+    big = np.ones((c.max_roi_grid + 1, 4), np.uint8)
+    check("compare(rows > capacity) returns (0, 0) instead of writing out of bounds", c.compare(big, 16, lm) == (0, 0))
+    check("l3_select(block=0) returns 0", c.l3_select(ent, 0, lm)[2] == 0)
+    bigent = np.full((c.max_roi_grid + 1, 4), 50, np.uint8)
+    check("l3_select(rows > capacity) returns 0", c.l3_select(bigent, 16, lm)[2] == 0)
+    check("l3_select(negative radius) returns 0", c.l3_select(ent, 16, lm, radius_px=-1)[2] == 0)
+    check("top_mask(rows > capacity) returns 0", c.top_mask(bigent, 10)[1] == 0)
+    m, cnt = c.top_mask(ent, 1000)
+    check("top_mask(percent > 100) is clamped to 100 %", cnt == 16)
+    check("valid call still works: landmark (10,10) lies in a selected block", c.compare(mask, 16, lm) == (1, 1))
+
+
 if __name__ == "__main__":
     sanitize()
     img = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/AURA/leon3_project_v_0_3/image.bin")
     crop_consistency(img)
     atomic_setup()
+    exact_top_selection()
+    argument_guards()
     print()
     if fails:
         print(f"{len(fails)} FAILED: {fails}")

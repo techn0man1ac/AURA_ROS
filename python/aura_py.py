@@ -24,7 +24,8 @@ class _Landmark(C.Structure):
 
 
 class _Config(C.Structure):
-    _fields_ = [("cloud_step", C.c_int), ("cloud_arm", C.c_int), ("cloud_threshold", C.c_int)]
+    _fields_ = [("cloud_step", C.c_int), ("cloud_arm", C.c_int), ("cloud_threshold", C.c_int),
+                ("cloud_exact_top", C.c_int)]
 
 
 def _default_lib():
@@ -72,8 +73,8 @@ class AuraCore:
         self.max_roi_grid = L.aura_max_roi_grid()
 
     # -- configuration / frame -------------------------------------------------
-    def configure(self, step=8, arm=8, threshold=45):
-        cfg = _Config(step, arm, threshold)
+    def configure(self, step=8, arm=8, threshold=45, exact_top=False):
+        cfg = _Config(step, arm, threshold, int(bool(exact_top)))
         rc = self._lib.aura_configure(C.byref(cfg))
         if rc != AURA_OK:
             raise AuraError(f"aura_configure(step={step}, arm={arm}, thr={threshold}) failed: {rc}")
@@ -91,14 +92,14 @@ class AuraCore:
         self._frame = img
         self.width, self.height = w, h
 
-    def setup(self, img, step=8, arm=8, threshold=45):
+    def setup(self, img, step=8, arm=8, threshold=45, exact_top=False):
         """configure() + set_frame() atomically; the right call when the frame size can change.
         On error nothing is modified (the previous frame/config stay valid)."""
         img = np.ascontiguousarray(img, dtype=np.uint8)
         if img.ndim != 2:
             raise AuraError("frame must be a 2-D uint8 array")
         h, w = img.shape
-        cfg = _Config(step, arm, threshold)
+        cfg = _Config(step, arm, threshold, int(bool(exact_top)))
         rc = self._lib.aura_setup(C.byref(cfg), img.ctypes.data, w, h)
         if rc != AURA_OK:
             raise AuraError(f"aura_setup({w}x{h}, step={step}, arm={arm}, thr={threshold}) failed: {rc} "

@@ -8,7 +8,7 @@ import numpy as np
 from aura_py import AuraCore, TOP_N_L1, wire_sizes
 
 CSV_FIELDS = ["stamp", "seq", "width", "height", "landmarks", "top10_blocks", "overlap_blocks",
-              "landmark_hits", "hit_pct", "l3_blocks", "t_landmarks_ms", "t_entropy_ms", "t_total_ms",
+              "landmark_hits", "hit_pct", "top_n", "top_hits", "top_hit_pct", "l3_blocks", "t_landmarks_ms", "t_entropy_ms", "t_total_ms",
               "bytes_raw", "bytes_l0", "bytes_l1", "bytes_l2", "bytes_l3", "bytes_l4", "wire_fields_fit"]
 
 GREEN = (0, 255, 0)      # BGR
@@ -72,7 +72,7 @@ def render_overlay(gray, ent_x10, top_mask, lm, block, alpha=0.35):
 
 class AuraProcessor:
     def __init__(self, core=None, top_n=100, block=16, gate_bits=2.5, radius_px=8,
-                 cloud_step=-1, cloud_arm=-1, cloud_threshold=45):
+                 cloud_step=-1, cloud_arm=-1, cloud_threshold=45, exact_top=False):
         self.core = core or AuraCore()
         self.top_n = top_n
         self.block = block
@@ -81,6 +81,7 @@ class AuraProcessor:
         self.cloud_step = cloud_step
         self.cloud_arm = cloud_arm
         self.cloud_threshold = cloud_threshold
+        self.exact_top = exact_top
         self._cfg_for = None
         self.seq = 0
 
@@ -99,7 +100,7 @@ class AuraProcessor:
         t_all = time.perf_counter()
         h, w = gray.shape
         step, arm = self._lattice_for(w)
-        self.core.setup(gray, step, arm, self.cloud_threshold)     # atomic: safe when the size changes
+        self.core.setup(gray, step, arm, self.cloud_threshold, self.exact_top)   # atomic: safe when the size changes
 
         t0 = time.perf_counter()
         bank = self.core.landmarks(TOP_N_L1)                    # flight behaviour: raster order bank
@@ -111,13 +112,18 @@ class AuraProcessor:
         t_ent = (time.perf_counter() - t0) * 1e3
         top_mask, ntop = self.core.top_mask(ent, 10)
         overlap, hits = self.core.compare(top_mask, self.block, bank)
+        _ov_top, top_hits = self.core.compare(top_mask, self.block, top)   # the landmarks that ~overlay shows
         _uni, sel, l3_blocks = self.core.l3_select(ent, self.block, bank, self.gate_x100, self.radius_px)
         ws = wire_sizes(w, h, len(bank), self.block, sel)
 
         stats = {
             "stamp": float(stamp), "seq": self.seq, "width": w, "height": h,
             "landmarks": int(len(bank)), "top10_blocks": int(ntop), "overlap_blocks": int(overlap),
+            # landmarks / landmark_hits / hit_pct describe the whole bank (up to 1000, raster order, as in flight);
+            # top_n / top_hits / top_hit_pct describe the strongest landmarks that ~overlay and ~landmarks show
             "landmark_hits": int(hits), "hit_pct": round(100.0 * hits / len(bank), 1) if len(bank) else 0.0,
+            "top_n": int(len(top)), "top_hits": int(top_hits),
+            "top_hit_pct": round(100.0 * top_hits / len(top), 1) if len(top) else 0.0,
             "l3_blocks": int(l3_blocks),
             "t_landmarks_ms": round(t_lm, 3), "t_entropy_ms": round(t_ent, 3),
             "bytes_raw": ws["raw"], "bytes_l0": ws["L0"], "bytes_l1": ws["L1"], "bytes_l2": ws["L2"],

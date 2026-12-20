@@ -50,6 +50,12 @@ typedef struct {
   int cloud_step;         /* candidate lattice stride, px      (flight: 8)  */
   int cloud_arm;          /* half length of the cross stencil, also border margin (flight: 8) */
   int cloud_threshold;    /* gradient noise cut-off            (flight: 45) */
+  int cloud_exact_top;    /* 0 = flight behaviour (default). With more candidates than requested, the
+                             flight code takes the first `requested` candidates in RASTER order among those
+                             with score >= cut-off, so a strictly stronger landmark that comes later in
+                             raster order can be lost to a weaker one at the cut-off score.
+                             1 = keep every landmark with score > cut-off and fill the rest with the
+                             first landmarks at the cut-off score (output stays in raster order). */
 } aura_config_t;
 
 void aura_config_default(aura_config_t *cfg);

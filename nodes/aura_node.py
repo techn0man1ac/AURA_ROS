@@ -13,7 +13,7 @@ Publishes
   ~stats         std_msgs/String     one JSON line per frame (sizes, timings, hit ratio ...)
 Parameters (private)
   ~top_n 100   ~block 16   ~gate 2.5 (bits)   ~cloud_step/-arm -1 (auto: 8 px scaled by width/1020)
-  ~cloud_threshold 45   ~csv ~/aura_ros_log.csv   ~dump_dir ''   ~dump_every 1   ~dump_max 300
+  ~cloud_threshold 45   ~exact_top false   ~csv ~/aura_ros_log.csv   ~dump_dir ''   ~dump_every 1   ~dump_max 300
   ~lib ''   path to libaura_core.so (default: ../build next to this package)
 """
 import csv
@@ -36,7 +36,7 @@ from aura_py import AuraCore, AuraError  # noqa: E402
 class AuraNode:
     def __init__(self):
         p = rospy.get_param
-        lib = p("~lib", "") or None
+        lib = os.path.expanduser(p("~lib", "")) or None
         self.proc = AuraProcessor(
             core=AuraCore(lib),
             top_n=int(p("~top_n", 100)),
@@ -45,8 +45,10 @@ class AuraNode:
             cloud_step=int(p("~cloud_step", -1)),
             cloud_arm=int(p("~cloud_arm", -1)),
             cloud_threshold=int(p("~cloud_threshold", 45)),
+            exact_top=bool(p("~exact_top", False)),
         )
-        self.dump_dir = p("~dump_dir", "")
+        # '~' is not expanded by the shell after ':=' (for example _dump_dir:=~/frames), so do it here
+        self.dump_dir = os.path.expanduser(p("~dump_dir", ""))
         self.dump_every = max(1, int(p("~dump_every", 1)))
         self.dump_max = int(p("~dump_max", 300))
         self._dumped = 0
@@ -58,6 +60,7 @@ class AuraNode:
         self._csv = None
         if csv_path:
             new = not os.path.exists(csv_path)
+            os.makedirs(os.path.dirname(os.path.abspath(csv_path)), exist_ok=True)
             self._csv_file = open(csv_path, "a", newline="")
             self._csv = csv.DictWriter(self._csv_file, fieldnames=CSV_FIELDS, extrasaction="ignore")
             if new:

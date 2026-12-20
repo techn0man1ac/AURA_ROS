@@ -11,7 +11,7 @@
 static const unsigned char *g_img = 0;
 static int g_w = 0;
 static int g_h = 0;
-static aura_config_t g_cfg = { 8, 8, 45 };
+static aura_config_t g_cfg = { 8, 8, 45, 0 };
 
 static unsigned short cloud_score_grid[AURA_CLOUD_MAX_GRID * AURA_CLOUD_MAX_GRID];
 static unsigned short score_histogram[AURA_SCORE_MAX + 1];
@@ -91,6 +91,7 @@ void aura_config_default(aura_config_t *cfg)
   cfg->cloud_step = 8;
   cfg->cloud_arm = 8;
   cfg->cloud_threshold = 45;
+  cfg->cloud_exact_top = 0;
 }
 
 int aura_configure(const aura_config_t *cfg)
@@ -291,6 +292,7 @@ static unsigned int collect_top_landmarks(unsigned int requested)
   unsigned int cumulative = 0;
   int cutoff = g_cfg.cloud_threshold + 1;
   unsigned int out = 0;
+  unsigned int tie_slots = 0xFFFFFFFFU;   /* landmarks at the cut-off score that still fit */
   const int m = g_cfg.cloud_arm;
   const int s = g_cfg.cloud_step;
 
@@ -304,6 +306,8 @@ static unsigned int collect_top_landmarks(unsigned int requested)
     cumulative += score_histogram[gy];
     if (cumulative >= requested) {
       cutoff = gy;
+      /* landmarks strictly above the cut-off are fewer than `requested` by construction */
+      tie_slots = requested - (cumulative - score_histogram[gy]);
       break;
     }
   }
@@ -313,6 +317,10 @@ static unsigned int collect_top_landmarks(unsigned int requested)
       unsigned int score = cloud_score_grid[gy * AURA_CLOUD_MAX_GRID + gx];
       if (!cloud_grid_cell_is_local_max(gx, gy, grid_w, grid_h)) continue;
       if ((int)score < cutoff) continue;
+      if (g_cfg.cloud_exact_top && (int)score == cutoff) {
+        if (tie_slots == 0) continue;
+        --tie_slots;
+      }
 
       {
         unsigned char angle = 0;
@@ -431,11 +439,17 @@ int aura_entropy_grid(int block, unsigned char *ent_x10, unsigned char *mean,
 unsigned int aura_top_mask(const unsigned char *ent_x10, int cols, int rows,
                            unsigned int percent, unsigned char *mask_out)
 {
-  unsigned int total_blocks = (unsigned int)(cols * rows);
-  unsigned int target = (total_blocks * percent + 99U) / 100U;
+  unsigned int total_blocks;
+  unsigned int target;
   unsigned int hist[81];
   unsigned int selected = 0;
   int level, row, col;
+
+  if (!ent_x10 || !mask_out || cols < 1 || rows < 1 || cols > AURA_MAX_ROI_GRID || rows > AURA_MAX_ROI_GRID)
+    return 0;                                 /* invalid arguments: nothing is read or written */
+  if (percent > 100U) percent = 100U;
+  total_blocks = (unsigned int)(cols * rows);
+  target = (total_blocks * percent + 99U) / 100U;
 
   for (level = 0; level <= 80; ++level) hist[level] = 0;
 
@@ -472,6 +486,12 @@ void aura_compare_stats(const unsigned char *top_mask, int cols, int rows, int b
   unsigned int overlap = 0, hits = 0;
   int row, col;
 
+  if (overlap_blocks) *overlap_blocks = 0;
+  if (landmark_hits) *landmark_hits = 0;
+  if (!top_mask || (n > 0 && !lm) || block < 1 || cols < 1 || rows < 1 ||
+      cols > AURA_MAX_ROI_GRID || rows > AURA_MAX_ROI_GRID)
+    return;                                   /* invalid arguments: nothing is read or written */
+
   for (i = 0; i < (unsigned int)(cols * rows); ++i) presence_mask[i] = 0;
 
   for (i = 0; i < n; ++i) {
@@ -504,11 +524,17 @@ unsigned int aura_l3_select(const unsigned char *ent_x10, int cols, int rows, in
                             unsigned int gate_x100, int radius_px,
                             unsigned char *union_out, unsigned char *sel_out)
 {
-  int radius_blocks = ceil_div_int(radius_px, block);
+  int radius_blocks;
   unsigned char threshold_x10 = (unsigned char)((gate_x100 + 5U) / 10U);
   unsigned int i, count = 0;
   int row, col;
-  const int cells = cols * rows;
+  int cells;
+
+  if (!ent_x10 || !sel_out || (n > 0 && !lm) || block < 1 || radius_px < 0 || cols < 1 || rows < 1 ||
+      cols > AURA_MAX_ROI_GRID || rows > AURA_MAX_ROI_GRID)
+    return 0;                                 /* invalid arguments: nothing is read or written */
+  radius_blocks = ceil_div_int(radius_px, block);
+  cells = cols * rows;
 
   /* Use sel_out as the working union mask, then filter in place. */
   for (i = 0; i < (unsigned int)cells; ++i) sel_out[i] = 0;
