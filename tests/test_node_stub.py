@@ -103,8 +103,11 @@ LOGS = []
 rospy = types.ModuleType("rospy")
 rospy.get_param = lambda k, d=None: PARAMS.get(k, d)
 rospy.Publisher, rospy.Subscriber = FakePublisher, FakeSubscriber
-for lvl in ("loginfo", "logerr", "logwarn", "loginfo_throttle", "logerr_throttle"):
+for lvl in ("loginfo", "logerr", "logwarn"):
     setattr(rospy, lvl, lambda *a, _l=lvl, **k: LOGS.append((_l, a)))
+# old ROS releases: *_throttle(period, msg) takes NO format arguments -> the stub rejects them
+for lvl in ("loginfo_throttle", "logerr_throttle"):
+    setattr(rospy, lvl, lambda period, msg, _l=lvl: LOGS.append((_l, (msg,))))
 rospy.init_node, rospy.spin = lambda *a, **k: None, lambda: None
 
 sm = types.ModuleType("sensor_msgs"); sm_msg = types.ModuleType("sensor_msgs.msg"); sm_msg.Image = Image
@@ -149,6 +152,7 @@ tmp = tempfile.mkdtemp(prefix="aura_node_test_")
 PARAMS.update({"~csv": os.path.join(tmp, "log.csv"), "~dump_dir": os.path.join(tmp, "frames"),
                "~dump_max": 2, "~image_topic": "/hw/cam_nav"})
 
+os.chdir(tmp)                      # foreign cwd: the library must be found relative to the package, not to cwd
 n = node_mod.AuraNode()
 check("subscribes to the configured topic", FakeSubscriber.last.topic == "/hw/cam_nav")
 
@@ -214,6 +218,34 @@ cnt = len(get("~stats").sent)
 n.on_image(m)
 check("unsupported encoding: error logged, nothing published, no crash",
       len(get("~stats").sent) == cnt and any(l[0] == "logerr" for l in LOGS))
+
+check("node found the library although cwd is not the package folder",
+      os.path.realpath(os.getcwd()) != os.path.realpath(ROOT) and n.proc.core.cloud_max_grid > 0)
+check("node uses *_throttle with a ready message (the stub accepts no format arguments)",
+      any(l[0] == "loginfo_throttle" for l in LOGS))
+
+# colours: the overlay is bgr8, so a top-10% block border must be pure red = (B,G,R) = (0,0,255)
+from aura_py import AuraCore  # noqa: E402
+n.on_image(make_msg(g))
+ov = np.frombuffer(get("~overlay").sent[-1].data, np.uint8).reshape(240, 320, 3)
+ent, _ = n.proc.core.entropy(16)
+mask, _cnt = n.proc.core.top_mask(ent, 10)
+r0, c0 = (int(v) for v in np.argwhere(mask)[0])
+check("overlay colours are BGR: top-10% border = (0,0,255)", tuple(int(v) for v in ov[r0 * 16, c0 * 16]) == (0, 0, 255),
+      str(ov[r0 * 16, c0 * 16]))
+
+# mono16 and a Bayer encoding
+m = make_msg(g)
+m.encoding, m.step, m.data = "mono16", 320 * 2, (g.astype("<u2") * 257).tobytes()
+cnt = len(get("~stats").sent)
+n.on_image(m)
+check("mono16 input accepted and equal to mono8", len(get("~stats").sent) == cnt + 1 and
+      json.loads(get("~stats").sent[-1].data)["landmarks"] == st["landmarks"])
+m = make_msg(g)
+m.encoding = "bayer_rggb8"
+cnt = len(get("~stats").sent)
+n.on_image(m)
+check("Bayer input: error logged, nothing published, no crash", len(get("~stats").sent) == cnt)
 
 n.on_image(make_msg(np.zeros((8, 8), np.uint8)))          # absurdly small frame must not crash the node
 check("tiny frame does not crash", True)

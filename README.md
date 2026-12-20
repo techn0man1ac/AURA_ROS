@@ -22,6 +22,8 @@ The AURA core (version 0.3, file `leon3_project_v_0_3/Hello_AURA.c`) is now a se
 * a tool that checks if AURA landmarks can start the optical flow of Astrobee
 * tests.
 
+This is not a catkin package. It has no `package.xml` and no `CMakeLists.txt`. Start the node with `python3`, not with `rosrun`. You do not need to build the Astrobee workspace again.
+
 This package does not connect AURA to the Astrobee localization. The node only reads images. It publishes its own products: overlay, landmarks and statistics. The node does not change Astrobee.
 
 Test status:
@@ -73,6 +75,8 @@ roslaunch astrobee sim.launch dds:=false robot:=sim_pub rviz:=true
 rostopic hz /hw/cam_nav                   # this command subscribes, so the camera starts to render
 ```
 
+If the topic name is different in your simulator, find it with `rostopic list | grep cam_nav`. Give the name to the node with `_image_topic:=`.
+
 The simulator camera has these properties: 320×240 pixels, mono8, field of view approximately 169°, strong distortion. The real camera has 1280×960 pixels.
 
 ## 3. Start the node
@@ -94,6 +98,8 @@ rosrun rqt_image_view rqt_image_view /aura_node/overlay
 The topics with `~` are in the node namespace. For example, `~overlay` is `/aura_node/overlay`.
 
 Parameters: `_top_n:=100 _block:=16 _gate:=2.5 _cloud_step:=-1 _cloud_arm:=-1 _cloud_threshold:=45`.
+
+The simulator frame has only 20×15 blocks of 16×16 px. For more blocks, use `_block:=8` (40×30 blocks). Values 16, 8 and 4 work.
 
 The value `-1` means automatic. The node scales the step and the arm length of the lattice with the frame width. The value is 8 px for a width of 1020 px. The value is 3 px for a width of 320 px. The node calculates the overlay only when the overlay has a subscriber.
 

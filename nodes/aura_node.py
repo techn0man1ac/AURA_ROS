@@ -91,7 +91,8 @@ class AuraNode:
             try:
                 res = self.proc.process(gray, stamp=stamp, want_overlay=want_overlay)
             except AuraError as e:
-                rospy.logerr_throttle(5.0, "aura_node: %s", e)
+                # message is formatted here: the *_throttle functions of old ROS releases take no format arguments
+                rospy.logerr_throttle(5.0, "aura_node: %s" % e)
                 return
 
             st = res["stats"]
@@ -105,10 +106,10 @@ class AuraNode:
             if self.dump_dir and self._dumped < self.dump_max and st["seq"] % self.dump_every == 0:
                 self._dump_pgm(gray, st["seq"], stamp)
             rospy.loginfo_throttle(
-                5.0, "aura_node: %dx%d | %d landmarks | %.1f%% inside top-10%% entropy | L0 %d B, L1 %d B, L2 %d B, "
-                     "L3 %d B (raw %d B) | %.2f ms",
-                st["width"], st["height"], st["landmarks"], st["hit_pct"], st["bytes_l0"], st["bytes_l1"],
-                st["bytes_l2"], st["bytes_l3"], st["bytes_raw"], st["t_total_ms"])
+                5.0, ("aura_node: %dx%d | %d landmarks | %.1f%% inside top-10%% entropy | L0 %d B, L1 %d B, L2 %d B, "
+                      "L3 %d B (raw %d B) | %.2f ms") %
+                (st["width"], st["height"], st["landmarks"], st["hit_pct"], st["bytes_l0"], st["bytes_l1"],
+                 st["bytes_l2"], st["bytes_l3"], st["bytes_raw"], st["t_total_ms"]))
 
     def _publish_landmarks(self, top, header):
         m = Float32MultiArray()
