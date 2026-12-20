@@ -2,6 +2,8 @@
 
 *Written in the style of ASD-STE100 (Simplified Technical English). No STE checker was used.*
 
+![AURA ROS Screenschot.png](https://raw.githubusercontent.com/techn0man1ac/AURA_ROS/refs/heads/main/imgs/AURA_ROS_Screenschot.png)
+
 ## History
 
 This package continues the project [AURA](https://github.com/techn0man1ac/AURA). AURA means Autonomous Unsupervised Feature-Tracking for Real-Time Deep-Space Navigation.
