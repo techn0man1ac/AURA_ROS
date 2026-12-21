@@ -4,6 +4,7 @@
 #   make flight     build build/libaura_core_flight.so with the exact flight capacity (128 cells)
 #   make test       equivalence test against the original Hello_AURA.c (needs the AURA repo path)
 #   make sanitize   ASan/UBSan run of the core on several frame sizes
+#   make test-tools C spacing vs reference, ground truth of the evaluation tool (needs opencv)
 #   make test-node  glue test of nodes/aura_node.py with stubbed rospy (no ROS needed)
 #
 CC       ?= gcc
@@ -29,10 +30,14 @@ test: build/libaura_core.so build/libaura_core_flight.so
 sanitize: build/libaura_core.so build/libaura_core_flight.so
 	$(PYTHON) tests/test_sanitize.py $(AURA_IMG)
 
+test-tools: build/libaura_core.so
+	$(PYTHON) tests/test_spaced.py $(AURA_IMG)
+	$(PYTHON) tests/test_eval_ground_truth.py
+
 test-node: build/libaura_core.so
 	$(PYTHON) tests/test_node_stub.py
 
 clean:
 	rm -rf build
 
-.PHONY: all flight test sanitize test-node clean
+.PHONY: all flight test sanitize test-node test-tools clean

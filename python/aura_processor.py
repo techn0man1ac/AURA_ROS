@@ -16,7 +16,7 @@ RED = (0, 0, 255)
 WHITE = (255, 255, 255)
 
 
-def to_gray(data, height, width, step, encoding):
+def to_gray(data, height, width, step, encoding, bigendian=False):
     """sensor_msgs/Image payload -> 2-D uint8 array, or None for an unsupported encoding or an inconsistent size."""
     bpp = {"mono8": 1, "8UC1": 1, "rgb8": 3, "bgr8": 3, "mono16": 2}.get(encoding)
     if bpp is None:
@@ -33,7 +33,7 @@ def to_gray(data, height, width, step, encoding):
         r, b = (px[..., 0], px[..., 2]) if encoding == "rgb8" else (px[..., 2], px[..., 0])
         return ((77 * r + 150 * px[..., 1] + 29 * b) >> 8).astype(np.uint8)
     if encoding == "mono16":
-        px = np.frombuffer(data, dtype="<u2").reshape(height, step // 2)[:, :width]
+        px = np.frombuffer(data, dtype=">u2" if bigendian else "<u2").reshape(height, step // 2)[:, :width]
         return (px >> 8).astype(np.uint8)
     return None
 
@@ -80,6 +80,15 @@ def render_overlay(gray, ent_x10, top_mask, lm, block, alpha=0.35):
 class AuraProcessor:
     def __init__(self, core=None, top_n=100, block=16, gate_bits=2.5, radius_px=8,
                  cloud_step=-1, cloud_arm=-1, cloud_threshold=45, exact_top=False):
+        if not 1 <= block <= 16:
+            raise ValueError("block must be between 1 and 16 pixels, got %r" % block)
+        if not 1 <= top_n <= 1000:
+            raise ValueError("top_n must be between 1 and 1000, got %r" % top_n)
+        if not 0 <= cloud_threshold <= 510:
+            raise ValueError("cloud_threshold must be between 0 and 510, got %r" % cloud_threshold)
+        if cloud_step == 0 or cloud_arm == 0 or cloud_step < -1 or cloud_arm < -1:
+            raise ValueError("cloud_step and cloud_arm must be -1 (automatic) or at least 1, got %r and %r"
+                             % (cloud_step, cloud_arm))
         if not 0.0 <= gate_bits <= 8.0:
             raise ValueError("gate must be between 0 and 8 bits (the entropy of an 8-bit block is at most 8 bits), "
                              "got %r" % gate_bits)

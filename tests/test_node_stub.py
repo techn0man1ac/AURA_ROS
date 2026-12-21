@@ -276,8 +276,11 @@ n._csv_file.flush()
 rows = list(csv.DictReader(open(os.path.join(tmp, "log.csv"))))
 check("CSV has exactly one row per published stats message, header once",
       len(rows) == len(get("~stats").sent) and rows[0]["width"] == "320", f"{len(rows)} rows / {len(get('~stats').sent)} msgs")
-frames = sorted(os.listdir(os.path.join(tmp, "frames")))
+frames = sorted(f for f in os.listdir(os.path.join(tmp, "frames")) if f.startswith("frame_"))
 check("PGM dump respects dump_max=2", len(frames) == 2, str(frames))
+idx = open(os.path.join(tmp, "frames", "dump_index.csv")).read().strip().splitlines()
+check("dump_index.csv links every frame to its time stamp", idx[0] == "file,seq,stamp" and len(idx) == 3 and
+      idx[1].startswith("frame_000000.pgm,0,12.5"), str(idx))
 with open(os.path.join(tmp, "frames", frames[0]), "rb") as f:
     hdr = f.read(15)
     body = f.read()
@@ -306,6 +309,60 @@ except ValueError:
     rejected = True
 PARAMS["~gate"] = 2.5
 check("gate of 26 bits is rejected at start (valid range 0 to 8)", rejected)
+
+# 7. parameter validation (review findings): a bad value must stop the node at start, not drop every frame later
+from aura_processor import AuraProcessor  # noqa: E402
+for label, kw in (("block 32", dict(block=32)), ("block 0", dict(block=0)), ("top_n -1", dict(top_n=-1)),
+                  ("top_n 0", dict(top_n=0)), ("top_n 1001", dict(top_n=1001)),
+                  ("cloud_threshold 600", dict(cloud_threshold=600)), ("cloud_step 0", dict(cloud_step=0)),
+                  ("cloud_arm -3", dict(cloud_arm=-3))):
+    try:
+        AuraProcessor(**kw)
+        bad = True
+    except ValueError:
+        bad = False
+    check(f"AuraProcessor rejects {label}", not bad)
+check("AuraProcessor accepts the defaults and the automatic -1", AuraProcessor(cloud_step=-1, cloud_arm=-1) is not None)
+for key, val in (("~block", 32), ("~top_n", -1)):
+    PARAMS[key] = val
+    try:
+        node_mod.AuraNode()
+        started = True
+    except ValueError:
+        started = False
+    del PARAMS[key]
+    check(f"node does not start with {key}={val}", not started)
+
+# 8. mono16 big-endian
+m = make_msg(g)
+m.encoding, m.step, m.is_bigendian, m.data = "mono16", 320 * 2, 1, (g.astype(np.uint16) << 8).astype(">u2").tobytes()          # bytes [v, 0]: little-endian reading would give 0
+cnt = len(n.pub_stats.sent)                  # n, not get(): get() would return the publishers of the newest node
+n.on_image(m)
+check("mono16 big-endian (is_bigendian=1) gives the same landmarks as mono8",
+      len(n.pub_stats.sent) == cnt + 1 and json.loads(n.pub_stats.sent[-1].data)["landmarks"] == st["landmarks"])
+
+# 9. frame dump into a folder that already holds frames
+def make_node_with(dump_dir, overwrite):
+    PARAMS.update({"~csv": "", "~dump_dir": dump_dir, "~dump_max": 2, "~dump_overwrite": overwrite, "~exact_top": False})
+    return node_mod.AuraNode()
+
+
+old_dir = os.path.join(tmp, "old_session")
+os.makedirs(old_dir)
+for i in range(5):
+    with open(os.path.join(old_dir, "frame_%06d.pgm" % i), "wb") as f:
+        f.write(b"P5\n1 1\n255\nX")
+n3 = make_node_with(old_dir, False)
+n3.on_image(make_msg(g))
+check("existing frames: dump is switched off, the old frames stay", n3.dump_dir == "" and
+      len([f for f in os.listdir(old_dir) if f.startswith("frame_")]) == 5 and not os.path.exists(os.path.join(old_dir, "dump_index.csv")))
+check("... and an error tells the user why", any(l[0] == "logerr" and "already holds" in str(l[1]) for l in LOGS))
+n4 = make_node_with(old_dir, True)
+n4.on_image(make_msg(g))
+left = sorted(f for f in os.listdir(old_dir) if f.startswith("frame_"))
+check("_dump_overwrite=true: old frames are removed, the new session starts at frame 0", left == ["frame_000000.pgm"], str(left))
+with open(os.path.join(old_dir, left[0]), "rb") as f:
+    check("... and the new frame is a real 320x240 PGM", f.read(15).startswith(b"P5\n320 240\n255\n"))
 
 print()
 print("ALL CHECKS PASSED" if not fails else f"FAILED: {fails}")

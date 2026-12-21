@@ -14,7 +14,7 @@ static int g_h = 0;
 static aura_config_t g_cfg = { 8, 8, 45, 0 };
 
 static unsigned short cloud_score_grid[AURA_CLOUD_MAX_GRID * AURA_CLOUD_MAX_GRID];
-static unsigned short score_histogram[AURA_SCORE_MAX + 1];
+static unsigned int   score_histogram[AURA_SCORE_MAX + 1];   /* unsigned int: a grid larger than 256x256 can have > 65535 peaks */
 static aura_landmark_t landmarks[AURA_TOP_N_L1];
 static int last_grid_w = 0;
 static int last_grid_h = 0;
@@ -474,7 +474,9 @@ unsigned int aura_top_mask(const unsigned char *ent_x10, int cols, int rows,
     for (row = 0; row < rows && selected < target; ++row) {
       for (col = 0; col < cols && selected < target; ++col) {
         int index = row * cols + col;
-        if (ent_x10[index] == (unsigned char)level) {
+        unsigned int e = ent_x10[index];
+        if (e > 80U) e = 80U;                   /* same clamp as in the histogram above */
+        if (e == (unsigned int)level) {
           mask_out[index] = 1;
           ++selected;
         }
@@ -581,4 +583,48 @@ unsigned int aura_l3_select(const unsigned char *ent_x10, int cols, int rows, in
       if (sel_out[index]) ++count;
     }
   return count;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Spaced selection (the rule of cv::goodFeaturesToTrack minDistance)         */
+/* ------------------------------------------------------------------------- */
+
+unsigned int aura_select_spaced(const aura_landmark_t *lm, unsigned int n, int min_dist,
+                                unsigned int max_out, aura_landmark_t *out)
+{
+  unsigned short order[AURA_TOP_N_L1];
+  unsigned int count[AURA_SCORE_MAX + 2];
+  unsigned int i, k = 0;
+  int md;
+
+  if (!lm || !out || n == 0 || max_out == 0) return 0;
+  if (n > AURA_TOP_N_L1) n = AURA_TOP_N_L1;
+  md = min_dist < 0 ? 0 : (min_dist > 30000 ? 30000 : min_dist);
+
+  /* stable counting sort by score, strongest first (equal scores keep the input order) */
+  for (i = 0; i <= AURA_SCORE_MAX + 1; ++i) count[i] = 0;
+  for (i = 0; i < n; ++i) {
+    unsigned int s = lm[i].score > AURA_SCORE_MAX ? AURA_SCORE_MAX : lm[i].score;
+    ++count[AURA_SCORE_MAX - s + 1];
+  }
+  for (i = 1; i <= AURA_SCORE_MAX + 1; ++i) count[i] += count[i - 1];
+  for (i = 0; i < n; ++i) {
+    unsigned int s = lm[i].score > AURA_SCORE_MAX ? AURA_SCORE_MAX : lm[i].score;
+    order[count[AURA_SCORE_MAX - s]++] = (unsigned short)i;
+  }
+
+  for (i = 0; i < n && k < max_out; ++i) {
+    const aura_landmark_t *p = &lm[order[i]];
+    unsigned int j;
+    int ok = 1;
+    for (j = 0; j < k && ok; ++j) {
+      int dx = (int)p->x - (int)out[j].x;
+      int dy = (int)p->y - (int)out[j].y;
+      if (dx < 0) dx = -dx;
+      if (dy < 0) dy = -dy;
+      if (dx < md && dy < md && dx * dx + dy * dy < md * md) ok = 0;   /* closer than md */
+    }
+    if (ok) out[k++] = *p;
+  }
+  return k;
 }

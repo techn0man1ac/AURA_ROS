@@ -83,7 +83,8 @@ def seeds_aura(core, img):
     LAST["cand"] = len(lm)
     if len(lm) == 0:
         return np.zeros((0, 2), np.float32)
-    return greedy_spaced(lm[:, :2].astype(np.float32), lm[:, 2].astype(np.float32), CFG["max_gap"], SEEDS)
+    # strongest first, >= max_gap apart: the C version of greedy_spaced (tests/test_spaced.py checks they agree)
+    return core.select_spaced(lm, CFG["max_gap"], SEEDS)[:, :2].astype(np.float32)
 
 
 def seeds_aura_tensor(core, img):
@@ -180,10 +181,10 @@ def make_pair(src, sc, rng):
     name, th, s, shift, gain, off, sig, blur = sc
     ang = rng.uniform(0, 2 * np.pi)
     t = shift * np.array([np.cos(ang), np.sin(ang)])
-    hh, hw = src.shape[0] // 2, src.shape[1] // 2
+    hh, hw = int(round(src.shape[0] / SCALE)), int(round(src.shape[1] / SCALE))
     A, teff = affine_half(th, s, t, (hh, hw))
-    # same warp at full resolution: p'_f = A p_f + 2*t_eff
-    M = np.hstack([A, (2 * teff).reshape(2, 1)]).astype(np.float64)
+    # same warp at full resolution: p'_f = A p_f + SCALE*t_eff   (SCALE = 2 for Astrobee)
+    M = np.hstack([A, (SCALE * teff).reshape(2, 1)]).astype(np.float64)
     i1 = cv2.warpAffine(src, M, (src.shape[1], src.shape[0]), flags=cv2.INTER_LINEAR,
                         borderMode=cv2.BORDER_REFLECT).astype(np.float32)
     i0 = src.astype(np.float32)
@@ -267,7 +268,11 @@ def timing(core, img, reps=30):
     t0 = time.perf_counter()
     for _ in range(reps):
         core.landmarks(1000)
-    t["AURA landmarks (C core)"] = (time.perf_counter() - t0) / reps * 1e3
+    t["AURA landmarks only (C core, bank of up to 1000)"] = (time.perf_counter() - t0) / reps * 1e3
+    t0 = time.perf_counter()
+    for _ in range(reps):
+        core.select_spaced(core.landmarks(1000), CFG["max_gap"], SEEDS)
+    t["AURA landmarks + spaced selection (C core; compare this with shi)"] = (time.perf_counter() - t0) / reps * 1e3
     t0 = time.perf_counter()
     for _ in range(reps):
         core.entropy(16)
@@ -327,6 +332,8 @@ def main():
     ap.add_argument("--aura-step", type=int, default=8)
     ap.add_argument("--aura-arm", type=int, default=8)
     ap.add_argument("--aura-threshold", type=int, default=45)
+    ap.add_argument("--aura-exact-top", action="store_true",
+                    help="keep every landmark above the cut-off score when more than 1000 candidates exist")
     ap.add_argument("--quiet", action="store_true", help="only the pooled table")
     a = ap.parse_args()
     DETECTORS = [d for d in a.detectors.split(",") if d]
@@ -338,7 +345,7 @@ def main():
     print(f"cv2 {cv2.__version__} | LK: win {CFG['win_size_width']}, levels {CFG['max_lk_pyr_level']}, "
           f"it {CFG['max_lk_itr']}, max_gap {CFG['max_gap']}, max_flow {CFG['max_flow_magnitude']}")
     core = AuraCore(a.lib)
-    core.configure(a.aura_step, a.aura_arm, a.aura_threshold)
+    core.configure(a.aura_step, a.aura_arm, a.aura_threshold, a.aura_exact_top)
     print(f"AURA: step {a.aura_step}, arm {a.aura_arm}, threshold {a.aura_threshold}")
 
     if a.seq_dir:
@@ -372,7 +379,7 @@ def main():
     half = cv2.resize(sources[0][1], None, fx=1 / SCALE, fy=1 / SCALE)
     print(f"\ntiming on this PC, {half.shape[1]}x{half.shape[0]} frame (x86, NOT flight hardware):")
     for k, v in timing(core, half).items():
-        print(f"  {k:<36}{v:8.3f} ms")
+        print(f"  {k:<64}{v:8.3f} ms")
 
 
 if __name__ == "__main__":

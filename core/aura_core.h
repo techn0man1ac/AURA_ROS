@@ -104,6 +104,13 @@ unsigned int aura_l3_select(const unsigned char *ent_x10, int cols, int rows, in
                             unsigned int gate_x100, int radius_px,
                             unsigned char *union_out, unsigned char *sel_out);
 
+/* Strongest landmarks first, at least `min_dist` px apart (Euclidean), at most `max_out` of them.
+ * This is the rule of cv::goodFeaturesToTrack(minDistance): a candidate is dropped when it lies closer
+ * than min_dist to a stronger one that was already taken. Equal scores keep the input order.
+ * `lm` may hold up to AURA_TOP_N_L1 landmarks (more are ignored). Returns the number written to `out`. */
+unsigned int aura_select_spaced(const aura_landmark_t *lm, unsigned int n, int min_dist,
+                                unsigned int max_out, aura_landmark_t *out);
+
 #ifdef __cplusplus
 }
 #endif

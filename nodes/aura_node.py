@@ -14,9 +14,12 @@ Publishes
 Parameters (private)
   ~top_n 100   ~block 16   ~gate 2.5 (bits)   ~cloud_step/-arm -1 (auto: 8 px scaled by width/1020)
   ~cloud_threshold 45   ~exact_top false   ~csv ~/aura_ros_log.csv   ~dump_dir ''   ~dump_every 1   ~dump_max 300
+  ~dump_overwrite false   delete the old frame_*.pgm of ~dump_dir at start; without it the node does not
+                          dump into a folder that already holds frames (two sessions would mix)
   ~lib ''   path to libaura_core.so (default: ../build next to this package)
 """
 import csv
+import glob
 import json
 import os
 import sys
@@ -76,6 +79,17 @@ class AuraNode:
             rospy.loginfo("aura_node: logging per-frame statistics to %s", csv_path)
         if self.dump_dir:
             os.makedirs(self.dump_dir, exist_ok=True)
+            old = sorted(glob.glob(os.path.join(self.dump_dir, "frame_*.pgm")))
+            if old and _as_bool(p("~dump_overwrite", False)):
+                for f in old + [os.path.join(self.dump_dir, "dump_index.csv")]:
+                    if os.path.exists(f):
+                        os.remove(f)
+                rospy.logwarn("aura_node: removed %d old frames from %s (dump_overwrite)", len(old), self.dump_dir)
+            elif old:
+                # frames of two sessions in one folder would give false 'consecutive' pairs in eval_lk_seeding.py
+                rospy.logerr("aura_node: %s already holds %d frames. Frame dump is OFF. Use another folder or "
+                             "_dump_overwrite:=true.", self.dump_dir, len(old))
+                self.dump_dir = ""
 
         self.pub_overlay = rospy.Publisher("~overlay", Image, queue_size=1)
         self.pub_lm = rospy.Publisher("~landmarks", Float32MultiArray, queue_size=1)
@@ -98,7 +112,7 @@ class AuraNode:
 
     def on_image(self, msg):
         with self._lock:
-            gray = to_gray(msg.data, msg.height, msg.width, msg.step, msg.encoding)
+            gray = to_gray(msg.data, msg.height, msg.width, msg.step, msg.encoding, bool(msg.is_bigendian))
             if gray is None:
                 if not self._warned_enc:
                     rospy.logerr("aura_node: unsupported encoding '%s' or inconsistent image size "
@@ -154,6 +168,12 @@ class AuraNode:
         with open(path, "wb") as f:
             f.write(b"P5\n%d %d\n255\n" % (gray.shape[1], gray.shape[0]))
             f.write(gray.tobytes())
+        index = os.path.join(self.dump_dir, "dump_index.csv")      # links a frame to its time stamp
+        new = not os.path.exists(index)
+        with open(index, "a") as f:
+            if new:
+                f.write("file,seq,stamp\n")
+            f.write("%s,%d,%.9f\n" % (os.path.basename(path), seq, stamp))
         self._dumped += 1
         if self._dumped == self.dump_max:
             rospy.loginfo("aura_node: dumped %d frames to %s (dump_max reached)", self._dumped, self.dump_dir)

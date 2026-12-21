@@ -52,6 +52,7 @@ cd aura_ros
 make                  # builds build/libaura_core.so (frames up to approximately 2000 px wide)
 make flight           # builds build/libaura_core_flight.so (flight capacity: 128 cells)
 make test-node        # tests the node with a stub of rospy, ROS is not necessary
+make test-tools       # tests the spaced selection and the ground truth of the evaluation tool (needs python3-opencv)
 make test sanitize AURA_SRC=~/AURA/leon3_project_v_0_3/Hello_AURA.c AURA_IMG=~/AURA/leon3_project_v_0_3/image.bin
 ```
 
@@ -104,7 +105,13 @@ The topics with `~` are in the node namespace. For example, `~overlay` is `/aura
 
 Parameters: `_top_n:=100 _block:=16 _gate:=2.5 _cloud_step:=-1 _cloud_arm:=-1 _cloud_threshold:=45 _exact_top:=false`.
 
-The value of `_gate` must be between 0 and 8 (bits). The node does not start with another value.
+The node does not start with a wrong value. The valid ranges are:
+
+* `_gate`: 0 to 8 (bits)
+* `_block`: 1 to 16
+* `_top_n`: 1 to 1000
+* `_cloud_threshold`: 0 to 510
+* `_cloud_step` and `_cloud_arm`: -1 or at least 1.
 
 The flight code can lose a strong landmark when many landmarks have the same score at the cut-off (section 6). `_exact_top:=true` prevents this. The default `false` is the flight behavior.
 
@@ -123,6 +130,8 @@ Then start the node with the dump parameters:
 ```bash
 python3 nodes/aura_node.py _dump_dir:=$HOME/aura_frames _dump_max:=300
 ```
+
+The node does not write into a folder that already holds frames. Frames of two sessions in one folder give false consecutive pairs. Use a new folder, or add `_dump_overwrite:=true` to delete the old frames first. The file `dump_index.csv` in the folder links each frame to its time stamp.
 
 ### Step 2: Run the tool
 
@@ -151,14 +160,14 @@ The test is synthetic. It uses frames of 1280×960 reduced to 640×480, the Astr
 
 | Seed detector | Accurate tracks for each frame | Accurate seeds | Time on x86, 640×480 |
 |---|---|---|---|
-| Shi-Tomasi (Astrobee) | 48.4 | 68 % | 2.55 ms |
-| AURA landmarks (8/8/45) | 38.1 | 79 % | 0.07 ms |
+| Shi-Tomasi (Astrobee) | 48.4 | 68 % | 2.47 ms |
+| AURA landmarks (8/8/45) | 38.1 | 79 % | 0.11 ms (0.10 ms for the landmarks alone) |
 | AURA, tuned (4/4/25) | 42.5 | 71 % | not measured |
 | AURA seeds checked with the Shi-Tomasi test (`aura+tensor`) | 20.3 | 89 % | not measured |
 | Shi-Tomasi inside the 50 % highest-entropy blocks (`shi+entropy50`) | 46.8 | 76 % | not measured |
 | Random points | 36.1 | 36 % | not applicable |
 
-The AURA seeds are not less accurate than the Shi-Tomasi seeds. But AURA gives 12 % to 21 % fewer usable tracks for each frame. AURA is much cheaper on x86 (approximately 35 times faster).
+The AURA seeds are not less accurate than the Shi-Tomasi seeds. But AURA gives 12 % to 21 % fewer usable tracks for each frame. AURA is cheaper on x86: approximately 20 times faster, when both include the selection of seeds that are at least `max_gap` apart. The time of the AURA landmarks alone (0.10 ms) is not comparable with `goodFeaturesToTrack`, because `goodFeaturesToTrack` includes this selection.
 
 Observations from the table:
 
@@ -199,11 +208,12 @@ extern "C" {
 aura_config_t cfg; aura_config_default(&cfg);
 cfg.cloud_step = cfg.cloud_arm = std::max(2, (int)std::lround(8.0 * image_curr_.cols / 1020.0));
 if (aura_setup(&cfg, image_curr_.data, image_curr_.cols, image_curr_.rows) == AURA_OK) {
-  aura_landmark_t lm[1000];
-  unsigned n = aura_landmarks(1000, lm, 1000);
-  // sort by score (highest first), then select up to 100 points
-  // with a distance of at least max_gap_ between them
-  ...
+  aura_landmark_t lm[AURA_TOP_N_L1], seeds[100];
+  unsigned n = aura_landmarks(AURA_TOP_N_L1, lm, AURA_TOP_N_L1);
+  // strongest first, at least max_gap_ apart, at most 100 (the rule of goodFeaturesToTrack)
+  unsigned k = aura_select_spaced(lm, n, (int)max_gap_, 100, seeds);
+  for (unsigned i = 0; i < k; ++i)
+    new_corners->push_back(cv::Point2f(seeds[i].x, seeds[i].y));
 } else {
   // the frame does not fit the compiled capacity: use the old detector
   cv::goodFeaturesToTrack(image_curr_, *new_corners, 100, 0.01, max_gap_, cv::Mat(), 3, false, 0.04);
@@ -234,5 +244,5 @@ python/aura_py.py         ctypes wrapper and size model of the L0 to L4 wire for
 python/aura_processor.py  frame -> landmarks, entropy, overlay, statistics (numpy only)
 nodes/aura_node.py        rospy node
 tools/eval_lk_seeding.py  evaluation of the seeds for LK
-tests/                    equivalence with the original, sanitizers, node with a stub
+tests/                    equivalence with the original, sanitizers, spaced selection, ground truth of the tool, node with a stub
 ```

@@ -166,6 +166,17 @@ def stale_state_and_gate_overflow():
           c.l3_select(ent, 16, none, gate_x100=250)[2] == int((ent >= 25).sum()))
 
 
+def top_mask_clamp():
+    """Values above 80 are counted as 80 in the histogram, so the selection loop must compare the clamped value
+    too (review finding): otherwise fewer blocks than the target are selected."""
+    c = AuraCore(os.path.join(ROOT, "build", "libaura_core.so"))
+    ent = np.full((4, 4), 10, np.uint8)
+    ent[0, :] = [200, 100, 81, 80]                   # four values that count as 80
+    mask, cnt = c.top_mask(ent, 25)                  # target = 4 blocks
+    check("top_mask: values above 80 are selected like 80 (4 of 4)", cnt == 4 and int(mask[0].sum()) == 4,
+          f"selected {cnt}, row 0 has {int(mask[0].sum())}")
+
+
 def argument_guards():
     """Invalid arguments must not read or write outside the static buffers (review finding)."""
     c = AuraCore(os.path.join(ROOT, "build", "libaura_core.so"))
@@ -192,6 +203,7 @@ if __name__ == "__main__":
     atomic_setup()
     exact_top_selection()
     stale_state_and_gate_overflow()
+    top_mask_clamp()
     argument_guards()
     print()
     if fails:

@@ -67,6 +67,8 @@ class AuraCore:
         L.aura_l3_select.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int, C.POINTER(_Landmark), C.c_uint,
                                      C.c_uint, C.c_int, C.c_void_p, C.c_void_p]
         L.aura_l3_select.restype = C.c_uint
+        L.aura_select_spaced.argtypes = [C.POINTER(_Landmark), C.c_uint, C.c_int, C.c_uint, C.POINTER(_Landmark)]
+        L.aura_select_spaced.restype = C.c_uint
         self._frame = None
         self.width = self.height = 0
         self.cloud_max_grid = L.aura_cloud_max_grid()
@@ -154,6 +156,14 @@ class AuraCore:
         ov, hits = C.c_uint(), C.c_uint()
         self._lib.aura_compare_stats(top_mask.ctypes.data, cols, rows, block, ptr, n, C.byref(ov), C.byref(hits))
         return ov.value, hits.value
+
+    def select_spaced(self, lm, min_dist, max_out=100):
+        """Strongest first, at least min_dist px apart, at most max_out (the rule of goodFeaturesToTrack
+        minDistance). Returns an (N,4) uint16 array."""
+        lm, ptr, n = self._lm_array(lm)
+        out = (_Landmark * max(int(max_out), 1))()
+        k = self._lib.aura_select_spaced(ptr, n, int(min_dist), int(max_out), out)
+        return np.frombuffer(out, dtype=np.uint16).reshape(-1, 4)[:k].copy()
 
     def l3_select(self, ent, block, lm, gate_x100=250, radius_px=8):
         """Returns (union_mask, selected_mask, count). selected = what flight L3 would transmit."""

@@ -27,7 +27,9 @@ static int run_one(int w, int h, int step, int arm, int thr, int expect_ok)
   /* add some smooth structure so that NMS sees real maxima, not only noise */
   for (i = 0; i < w * h; ++i) img[i] = (unsigned char)((img[i] / 4) + (((i % w) / 7 + (i / w) / 5) & 1) * 120);
 
+  aura_config_default(&cfg);                       /* every field defined, also cloud_exact_top */
   cfg.cloud_step = step; cfg.cloud_arm = arm; cfg.cloud_threshold = thr;
+  cfg.cloud_exact_top = (w + h + step) & 1;       /* exercise both selection modes */
   rc = aura_configure(&cfg);
   if (rc != AURA_OK) { printf("  configure failed rc=%d\n", rc); free(img); return expect_ok ? 1 : 0; }
   rc = aura_set_frame(img, w, h);
@@ -48,6 +50,26 @@ static int run_one(int w, int h, int step, int arm, int thr, int expect_ok)
   }
   for (i = 0; i < (int)n; ++i)
     if (lm[i].x >= w || lm[i].y >= h) { printf("  landmark outside frame\n"); free(img); return 1; }
+
+  {
+    static const int dists[] = {0, 1, 8, 40, 30000, -5};
+    static const unsigned int caps[] = {1, 100, AURA_TOP_N_L1};
+    aura_landmark_t sp[AURA_TOP_N_L1];
+    size_t di, ci;
+    for (di = 0; di < sizeof dists / sizeof dists[0]; ++di)
+      for (ci = 0; ci < sizeof caps / sizeof caps[0]; ++ci) {
+        unsigned int k = aura_select_spaced(lm, n, dists[di], caps[ci], sp);
+        unsigned int a, b;
+        if (k > caps[ci] || k > n) { printf("  select_spaced returned too many\n"); free(img); return 1; }
+        for (a = 0; a < k; ++a)
+          for (b = 0; b < a; ++b) {
+            int dx = (int)sp[a].x - (int)sp[b].x, dy = (int)sp[a].y - (int)sp[b].y;
+            int md = dists[di] < 0 ? 0 : dists[di];
+            if (dx * dx + dy * dy < md * md) { printf("  select_spaced: two points closer than %d\n", md); free(img); return 1; }
+          }
+      }
+    if (aura_select_spaced(0, n, 8, 10, sp) != 0 || aura_select_spaced(lm, 0, 8, 10, sp) != 0) { free(img); return 1; }
+  }
 
   for (block = 4; block <= 16; block *= 2) {
     ent = (unsigned char *)malloc(AURA_MAX_ROI_GRID * AURA_MAX_ROI_GRID);
