@@ -141,6 +141,31 @@ def exact_top_selection():
     check("no overflow (all candidates requested): both modes identical", np.array_equal(a, c.landmarks(1000)))
 
 
+def stale_state_and_gate_overflow():
+    """Two review findings: the score grid of the previous frame must not survive a new frame, and a
+    gate above 25.5 bits must not wrap around in an unsigned char (2600 -> 4 = a gate of 0.4 bit)."""
+    c = AuraCore(os.path.join(ROOT, "build", "libaura_core.so"))
+    rng = np.random.default_rng(5)
+    c.setup(rng.integers(0, 256, (240, 320), dtype=np.uint8), 8, 8, 45)
+    c.landmarks(1000)
+    check("score grid exists after aura_landmarks()", c.score_grid().size > 0)
+    c.setup(rng.integers(0, 256, (200, 200), dtype=np.uint8), 8, 8, 45)
+    check("score grid of the previous frame is dropped by aura_setup()", c.score_grid().size == 0)
+    c.landmarks(1000)
+    c.set_frame(rng.integers(0, 256, (120, 160), dtype=np.uint8))
+    check("... and by aura_set_frame()", c.score_grid().size == 0)
+
+    ent = np.tile(np.arange(10, 74, dtype=np.uint8), (4, 1))          # entropy 1.0 .. 7.3 bits
+    none = np.zeros((0, 4), np.uint16)
+    n_low = c.l3_select(ent, 16, none, gate_x100=40)[2]
+    check("gate 0.4 bit selects blocks", n_low > 0, f"{n_low} blocks")
+    check("gate 26 bits (2600) selects no block instead of wrapping to 0.4 bit",
+          c.l3_select(ent, 16, none, gate_x100=2600)[2] == 0)
+    check("gate 25.6 bits (2560) selects no block (256 would wrap to 0)", c.l3_select(ent, 16, none, gate_x100=2560)[2] == 0)
+    check("gate 2.5 bits still selects the same blocks as before",
+          c.l3_select(ent, 16, none, gate_x100=250)[2] == int((ent >= 25).sum()))
+
+
 def argument_guards():
     """Invalid arguments must not read or write outside the static buffers (review finding)."""
     c = AuraCore(os.path.join(ROOT, "build", "libaura_core.so"))
@@ -166,6 +191,7 @@ if __name__ == "__main__":
     crop_consistency(img)
     atomic_setup()
     exact_top_selection()
+    stale_state_and_gate_overflow()
     argument_guards()
     print()
     if fails:

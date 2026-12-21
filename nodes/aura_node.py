@@ -33,6 +33,13 @@ from aura_processor import CSV_FIELDS, AuraProcessor, to_gray  # noqa: E402
 from aura_py import AuraCore, AuraError  # noqa: E402
 
 
+def _as_bool(value):
+    """A launch file can give 'false' as a string (<param type="str">): bool('false') would be True."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
 class AuraNode:
     def __init__(self):
         p = rospy.get_param
@@ -45,7 +52,7 @@ class AuraNode:
             cloud_step=int(p("~cloud_step", -1)),
             cloud_arm=int(p("~cloud_arm", -1)),
             cloud_threshold=int(p("~cloud_threshold", 45)),
-            exact_top=bool(p("~exact_top", False)),
+            exact_top=_as_bool(p("~exact_top", False)),
         )
         # '~' is not expanded by the shell after ':=' (for example _dump_dir:=~/frames), so do it here
         self.dump_dir = os.path.expanduser(p("~dump_dir", ""))
@@ -65,6 +72,7 @@ class AuraNode:
             self._csv = csv.DictWriter(self._csv_file, fieldnames=CSV_FIELDS, extrasaction="ignore")
             if new:
                 self._csv.writeheader()
+            rospy.on_shutdown(self.close)
             rospy.loginfo("aura_node: logging per-frame statistics to %s", csv_path)
         if self.dump_dir:
             os.makedirs(self.dump_dir, exist_ok=True)
@@ -81,12 +89,21 @@ class AuraNode:
                       "nav_cam_rate > 0 in astrobee/config/simulation/simulation.config")
 
     # ---------------------------------------------------------------------------------
+    def close(self):
+        with self._lock:
+            if self._csv_file:
+                self._csv_file.close()
+                self._csv_file = None
+                self._csv = None
+
     def on_image(self, msg):
         with self._lock:
             gray = to_gray(msg.data, msg.height, msg.width, msg.step, msg.encoding)
             if gray is None:
                 if not self._warned_enc:
-                    rospy.logerr("aura_node: unsupported image encoding '%s'", msg.encoding)
+                    rospy.logerr("aura_node: unsupported encoding '%s' or inconsistent image size "
+                                 "(%dx%d, step %d, %d bytes)", msg.encoding, msg.width, msg.height, msg.step,
+                                 len(msg.data))
                     self._warned_enc = True
                 return
             stamp = msg.header.stamp.to_sec() if hasattr(msg.header.stamp, "to_sec") else 0.0

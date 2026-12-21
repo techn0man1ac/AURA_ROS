@@ -109,6 +109,8 @@ for lvl in ("loginfo", "logerr", "logwarn"):
 for lvl in ("loginfo_throttle", "logerr_throttle"):
     setattr(rospy, lvl, lambda period, msg, _l=lvl: LOGS.append((_l, (msg,))))
 rospy.init_node, rospy.spin = lambda *a, **k: None, lambda: None
+SHUTDOWN = []
+rospy.on_shutdown = SHUTDOWN.append
 
 sm = types.ModuleType("sensor_msgs"); sm_msg = types.ModuleType("sensor_msgs.msg"); sm_msg.Image = Image
 sd = types.ModuleType("std_msgs"); sd_msg = types.ModuleType("std_msgs.msg")
@@ -250,6 +252,22 @@ cnt = len(get("~stats").sent)
 n.on_image(m)
 check("Bayer input: error logged, nothing published, no crash", len(get("~stats").sent) == cnt)
 
+# malformed messages must not raise inside the callback
+for label, mutate in (("height 0", lambda m: setattr(m, "height", 0)),
+                      ("step smaller than a row", lambda m: setattr(m, "step", 100)),
+                      ("short buffer", lambda m: setattr(m, "data", m.data[:1000])),
+                      ("odd step for mono16", lambda m: (setattr(m, "encoding", "mono16"), setattr(m, "step", 641)))):
+    m = make_msg(g)
+    mutate(m)
+    cnt = len(get("~stats").sent)
+    try:
+        n.on_image(m)
+        ok = len(get("~stats").sent) == cnt
+    except Exception as e:                                     # noqa: BLE001
+        ok = False
+        label += f" raised {e!r}"
+    check(f"malformed image ({label}): nothing published, no exception", ok)
+
 n.on_image(make_msg(np.zeros((8, 8), np.uint8)))          # absurdly small frame must not crash the node
 check("tiny frame does not crash", True)
 
@@ -275,7 +293,19 @@ check("'~' in ~dump_dir is expanded (no folder named '~' is created)",
       os.path.isdir(os.path.join(home_tmp, "frames_tilde")) and not os.path.exists(os.path.join(os.getcwd(), "~")))
 check("~csv: missing parent folders are created", os.path.isfile(os.path.join(home_tmp, "logs", "new", "aura.csv")))
 check("~exact_top reaches the core", n2.proc.exact_top is True)
-n2._csv_file.close()
+check("node registered a shutdown hook that closes the CSV file", len(SHUTDOWN) >= 1)
+SHUTDOWN[-1]()
+check("CSV file is closed by the shutdown hook", n2._csv_file is None)
+for text, expected in (("false", False), ("False", False), ("true", True), ("1", True), (False, False), (True, True)):
+    check(f"bool parameter {text!r} -> {expected}", node_mod._as_bool(text) is expected)
+rejected = False
+try:
+    PARAMS["~gate"] = 26.0
+    node_mod.AuraNode()
+except ValueError:
+    rejected = True
+PARAMS["~gate"] = 2.5
+check("gate of 26 bits is rejected at start (valid range 0 to 8)", rejected)
 
 print()
 print("ALL CHECKS PASSED" if not fails else f"FAILED: {fails}")

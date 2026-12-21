@@ -118,6 +118,9 @@ int aura_set_frame(const unsigned char *img, int width, int height)
     g_img = old_img;
     g_w = old_w;
     g_h = old_h;
+  } else {
+    last_grid_w = 0;                          /* the score grid of the previous frame is no longer valid */
+    last_grid_h = 0;
   }
   return rc;
 }
@@ -142,6 +145,9 @@ int aura_setup(const aura_config_t *cfg, const unsigned char *img, int width, in
     g_img = old_img;
     g_w = old_w;
     g_h = old_h;
+  } else {
+    last_grid_w = 0;
+    last_grid_h = 0;
   }
   return rc;
 }
@@ -525,7 +531,10 @@ unsigned int aura_l3_select(const unsigned char *ent_x10, int cols, int rows, in
                             unsigned char *union_out, unsigned char *sel_out)
 {
   int radius_blocks;
-  unsigned char threshold_x10 = (unsigned char)((gate_x100 + 5U) / 10U);
+  /* (gate_x100 + 5) / 10 without overflow. A gate above 25.5 bits used to wrap in the (unsigned char)
+     cast (2600 -> 4, a gate of 0.4 bit). Entropy never exceeds 8 bits, so 255 selects no block. */
+  unsigned int thr10 = gate_x100 / 10U + ((gate_x100 % 10U) >= 5U ? 1U : 0U);
+  unsigned char threshold_x10 = (unsigned char)(thr10 > 255U ? 255U : thr10);
   unsigned int i, count = 0;
   int row, col;
   int cells;

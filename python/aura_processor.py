@@ -17,7 +17,14 @@ WHITE = (255, 255, 255)
 
 
 def to_gray(data, height, width, step, encoding):
-    """sensor_msgs/Image payload -> 2-D uint8 array, or None for an unsupported encoding."""
+    """sensor_msgs/Image payload -> 2-D uint8 array, or None for an unsupported encoding or an inconsistent size."""
+    bpp = {"mono8": 1, "8UC1": 1, "rgb8": 3, "bgr8": 3, "mono16": 2}.get(encoding)
+    if bpp is None:
+        return None
+    # a malformed message (empty image, step smaller than a row, short buffer) must not raise in the callback
+    if height < 1 or width < 1 or step < width * bpp or len(data) < height * step or (bpp == 2 and step % 2):
+        return None
+    data = bytes(data[:height * step]) if len(data) != height * step else data
     buf = np.frombuffer(data, dtype=np.uint8)
     if encoding in ("mono8", "8UC1"):
         return np.ascontiguousarray(buf.reshape(height, step)[:, :width])
@@ -73,6 +80,9 @@ def render_overlay(gray, ent_x10, top_mask, lm, block, alpha=0.35):
 class AuraProcessor:
     def __init__(self, core=None, top_n=100, block=16, gate_bits=2.5, radius_px=8,
                  cloud_step=-1, cloud_arm=-1, cloud_threshold=45, exact_top=False):
+        if not 0.0 <= gate_bits <= 8.0:
+            raise ValueError("gate must be between 0 and 8 bits (the entropy of an 8-bit block is at most 8 bits), "
+                             "got %r" % gate_bits)
         self.core = core or AuraCore()
         self.top_n = top_n
         self.block = block

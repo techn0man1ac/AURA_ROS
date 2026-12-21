@@ -97,7 +97,7 @@ int main(void)
     }
   /* invalid arguments */
   {
-    aura_config_t bad = {0, 8, 45};
+    aura_config_t bad = {0, 8, 45, 0};
     if (aura_configure(&bad) == AURA_OK) { printf("  step=0 accepted\n"); ++fails; }
     if (aura_set_frame(0, 10, 10) == AURA_OK) { printf("  null frame accepted\n"); ++fails; }
   }

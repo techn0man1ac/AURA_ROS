@@ -321,6 +321,8 @@ def main():
     ap.add_argument("--scale", type=float, default=SCALE, help="image reduction before tracking (Astrobee: 2)")
     ap.add_argument("--border", type=int, default=BORDER)
     ap.add_argument("--corner", type=int, default=CORNER)
+    ap.add_argument("--max-gap", type=int, default=None,
+                    help="override max_gap = minimum distance between seeds after the reduction (Astrobee: 40)")
     ap.add_argument("--detectors", default=",".join(DETECTORS), help="comma list; default all")
     ap.add_argument("--aura-step", type=int, default=8)
     ap.add_argument("--aura-arm", type=int, default=8)
@@ -331,6 +333,8 @@ def main():
     SCALE, BORDER, CORNER = a.scale, a.border, a.corner
     if a.astrobee_config:
         load_cfg(a.astrobee_config)
+    if a.max_gap is not None:
+        CFG["max_gap"] = a.max_gap
     print(f"cv2 {cv2.__version__} | LK: win {CFG['win_size_width']}, levels {CFG['max_lk_pyr_level']}, "
           f"it {CFG['max_lk_itr']}, max_gap {CFG['max_gap']}, max_flow {CFG['max_flow_magnitude']}")
     core = AuraCore(a.lib)

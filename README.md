@@ -104,6 +104,8 @@ The topics with `~` are in the node namespace. For example, `~overlay` is `/aura
 
 Parameters: `_top_n:=100 _block:=16 _gate:=2.5 _cloud_step:=-1 _cloud_arm:=-1 _cloud_threshold:=45 _exact_top:=false`.
 
+The value of `_gate` must be between 0 and 8 (bits). The node does not start with another value.
+
 The flight code can lose a strong landmark when many landmarks have the same score at the cut-off (section 6). `_exact_top:=true` prevents this. The default `false` is the flight behavior.
 
 The simulator frame has only 20×15 blocks of 16×16 px. For more blocks, use `_block:=8` (40×30 blocks). Values 16, 8 and 4 work.
@@ -135,11 +137,11 @@ python3 tools/eval_lk_seeding.py --seq-dir ~/aura_frames --astrobee-config ... -
 
 The tool copies the pipeline of `localization/lk_optical_flow/src/lk_optical_flow.cc`. It halves the image, selects Shi-Tomasi seeds, runs the LK flow forward and backward, and applies the `RefineCorners` rules. The tool changes only the seed detector.
 
-**Warning:** The simulator frame has 320×240 pixels (160×120 after the reduction). At this size, the `on_corner` rule (60 px from the edges) removes approximately 80 % of the frame. The LK pipeline of Astrobee gives no useful result at this size. A test with a 320×240 frame shows this: Shi-Tomasi gives only approximately 8 seeds and approximately 1 accurate track for each frame. AURA gives less. The comparison is empty.
+**Warning:** The simulator frame has 320×240 pixels (160×120 after the reduction). At this size, the `on_corner` rule (60 px from the edges) removes approximately 80 % of the frame. The `max_gap` rule (40 px between seeds) allows only approximately 12 seeds in a frame of 160×120. The LK pipeline of Astrobee gives no useful result at this size. A test with a 320×240 frame shows this: Shi-Tomasi gives only approximately 8 seeds and approximately 1 accurate track for each frame. AURA gives less. The comparison is empty.
 
 For a useful comparison, use one of these options:
 
-* Add `--corner 15 --border 3` to the tool command. This divides the Astrobee values (60 and 10) by 4, for the size of 160×120. This is not the exact Astrobee pipeline.
+* Add `--corner 15 --border 3 --max-gap 10` to the tool command. This divides the Astrobee values 60, 10 and 40 by 4 (the value 10 becomes 3), for the size of 160×120. This is not the exact Astrobee pipeline. A test with one 320×240 frame gives approximately 50 Shi-Tomasi seeds for each frame with these flags. Without the flags it gives 8.
 * Increase the camera resolution in `description/description/urdf/sensor_nav_cam.urdf.xacro`. The render cost increases a lot.
 * Use frames from the real camera (1280×960).
 
